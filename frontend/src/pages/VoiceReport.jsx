@@ -2,7 +2,7 @@
  * VoiceReport – the main voice reporting flow
  * Steps: record → review transcript → confirm location → confirm & submit
  */
-import React, { useContext, useState, useEffect, useCallback } from 'react'
+import React, { useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { LanguageContext } from '../App'
 import { t } from '../utils/i18n'
@@ -16,6 +16,11 @@ import {
   transcribeAudio, createReport, fetchGreeting,
   fetchConfirmation, detectCategory,
 } from '../utils/api'
+import {
+  isSpeechRecognitionSupported,
+  speakWithBrowserTTS,
+  createBrowserRecognizer,
+} from '../utils/webSpeech'
 
 // ─── Step IDs ───────────────────────────────────────────────────────────────
 const STEP_MIC      = 'mic'
@@ -111,30 +116,62 @@ export default function VoiceReport() {
   const [textMode,    setTextMode]    = useState(false) // manual text fallback
   const [manualText,  setManualText]  = useState('')
 
-  // ── On mount: play greeting ──────────────────────────────────────────────
+  const browserRecognizerRef = useRef(null)
+  const browserTranscriptRef = useRef('')
+
+  // ── On mount: play greeting (Sarvam TTS or browser speechSynthesis) ──────
   useEffect(() => {
     fetchGreeting(lang)
-      .then(data => { if (data.audio_base64) playBase64Audio(data.audio_base64) })
+      .then(data => {
+        if (data.audio_base64) playBase64Audio(data.audio_base64)
+        else if (data.text)    speakWithBrowserTTS(data.text, lang)
+      })
       .catch(() => {})
   }, [lang])
 
-  // ── When recording stops, transcribe ────────────────────────────────────
+  // ── When recording stops, transcribe (Sarvam STT → browser Web Speech fallback)
   useEffect(() => {
     if (!audioBlob || step !== STEP_MIC) return
     ;(async () => {
       setProcessing(true)
       setApiError(null)
+      let recognizedText = ''
+
       try {
         const result = await transcribeAudio(audioBlob, lang)
-        setTranscript(result.transcript)
-
-        const cat = await detectCategory(result.transcript)
-        setCategory(cat.category)
-        setTitle(result.transcript.slice(0, 100))
-
-        setStep(STEP_REVIEW)
+        recognizedText = result.transcript
       } catch (err) {
-        setApiError(err?.response?.data?.detail || err.message)
+        // Fallback to browser Web Speech API transcript when Sarvam key is not set
+        if (browserTranscriptRef.current.trim()) {
+          recognizedText = browserTranscriptRef.current.trim()
+        } else {
+          const msg = err?.response?.data?.detail || err.message
+          setApiError(
+            isSpeechRecognitionSupported()
+              ? `${msg}. No speech detected — please try speaking again or type your issue.`
+              : `${msg}. Please use text entry below.`
+          )
+          setProcessing(false)
+          return
+        }
+      }
+
+      if (!recognizedText.trim()) {
+        setApiError('Speech was unclear. Please try speaking again or type your issue.')
+        setProcessing(false)
+        return
+      }
+
+      try {
+        setTranscript(recognizedText)
+        const cat = await detectCategory(recognizedText)
+        setCategory(cat.category)
+        setTitle(recognizedText.slice(0, 100))
+        setStep(STEP_REVIEW)
+      } catch {
+        setCategory('other')
+        setTitle(recognizedText.slice(0, 100))
+        setStep(STEP_REVIEW)
       } finally {
         setProcessing(false)
       }
@@ -144,9 +181,22 @@ export default function VoiceReport() {
 
   // ── Mic click: toggle record / stop ─────────────────────────────────────
   const handleMicClick = useCallback(() => {
-    if (recording) { stop() }
-    else           { start() }
-  }, [recording, start, stop])
+    if (recording) {
+      try { browserRecognizerRef.current?.stop() } catch (_) {}
+      stop()
+    } else {
+      setApiError(null)
+      browserTranscriptRef.current = ''
+      if (isSpeechRecognitionSupported()) {
+        const rec = createBrowserRecognizer(lang, {
+          onResult: (text) => { browserTranscriptRef.current = text },
+        })
+        browserRecognizerRef.current = rec
+        try { rec?.start() } catch (_) {}
+      }
+      start()
+    }
+  }, [recording, lang, start, stop])
 
   // ── After text mode ──────────────────────────────────────────────────────
   const handleTextSubmit = async () => {
@@ -193,9 +243,12 @@ export default function VoiceReport() {
       setReport(result)
       setStep(STEP_SUCCESS)
 
-      // play confirmation audio
+      // play confirmation audio (Sarvam TTS or browser speechSynthesis)
       fetchConfirmation(lang)
-        .then(data => { if (data.audio_base64) playBase64Audio(data.audio_base64) })
+        .then(data => {
+          if (data.audio_base64) playBase64Audio(data.audio_base64)
+          else if (data.text)    speakWithBrowserTTS(data.text, lang)
+        })
         .catch(() => {})
     } catch (err) {
       setApiError(err?.response?.data?.detail || err.message)
@@ -312,6 +365,12 @@ export default function VoiceReport() {
                 {micError && micError !== 'mic_denied' && (
                   <p style={{ color: 'var(--red-500)', marginTop: '0.75rem', fontSize: '0.85rem' }}>
                     {micError}
+                  </p>
+                )}
+
+                {apiError && (
+                  <p style={{ color: 'var(--red-500)', marginTop: '0.75rem', fontSize: '0.85rem' }}>
+                    ⚠️ {apiError}
                   </p>
                 )}
               </div>

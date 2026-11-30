@@ -47,9 +47,9 @@ if ($ready) {
 # ── Frontend ───────────────────────────────────────────────────────────────
 Write-Host "`n📦 Installing frontend dependencies..." -ForegroundColor Green
 Push-Location "$root\frontend"
-npm install -q
+cmd /c "npm install --no-audit --no-fund"
 Write-Host "`n🎨 Starting React frontend on http://localhost:5173 ..." -ForegroundColor Green
-Start-Process -FilePath "npm" -ArgumentList "run dev" -NoNewWindow
+$frontend = Start-Process -FilePath "cmd.exe" -ArgumentList "/c npm run dev" -PassThru -NoNewWindow
 Pop-Location
 
 Write-Host @"

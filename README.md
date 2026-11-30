@@ -110,6 +110,12 @@ docker compose exec backend python seed_data.py
 
 ## 🛠️ Local Development (without Docker)
 
+### One-Click Start (Recommended for Judges)
+- **Windows:** Double-click [`start.bat`](start.bat) (or run `.\start.bat` in PowerShell/CMD — no ExecutionPolicy change needed).
+- **macOS / Linux:** Run `chmod +x start.sh && ./start.sh`.
+
+### Manual Setup
+
 ### Backend
 
 ```bash
